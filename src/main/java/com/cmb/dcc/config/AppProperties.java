@@ -60,6 +60,8 @@ public class AppProperties {
     public static class Executor {
         // chunk 计算线程数，默认跟随 CPU 核数。
         private int workers = Math.max(2, Runtime.getRuntime().availableProcessors());
+        // 同时允许进入完整 30 万行处理流程的重任务数。
+        private int activeHeavyJobs = 2;
         // 请求排队容量，避免 100 个重任务同时压垮机器。
         private int queueCapacity = 128;
         // 单次 chunk 处理的行数，后续可通过压测继续调优。
@@ -75,6 +77,14 @@ public class AppProperties {
 
         public int getQueueCapacity() {
             return queueCapacity;
+        }
+
+        public int getActiveHeavyJobs() {
+            return activeHeavyJobs;
+        }
+
+        public void setActiveHeavyJobs(int activeHeavyJobs) {
+            this.activeHeavyJobs = activeHeavyJobs;
         }
 
         public void setQueueCapacity(int queueCapacity) {

@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -27,6 +28,26 @@ public class ExecutorConfig {
                 new LinkedBlockingQueue<>(),
                 namedFactory("chunk-worker-")
         );
+    }
+
+    @Bean(destroyMethod = "shutdown")
+    public ThreadPoolExecutor heavyJobExecutor(AppProperties appProperties) {
+        int activeHeavyJobs = Math.max(1, appProperties.getExecutor().getActiveHeavyJobs());
+        // 重任务线程池只负责少量完整请求，数量严格受 activeHeavyJobs 控制。
+        return new ThreadPoolExecutor(
+                activeHeavyJobs,
+                activeHeavyJobs,
+                60L,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(),
+                namedFactory("heavy-job-worker-")
+        );
+    }
+
+    @Bean
+    public Semaphore activeHeavyJobSlots(AppProperties appProperties) {
+        // 使用公平信号量，尽量按排队顺序放行重任务。
+        return new Semaphore(Math.max(1, appProperties.getExecutor().getActiveHeavyJobs()), true);
     }
 
     @Bean

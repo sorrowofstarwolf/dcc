@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -33,6 +35,8 @@ public class EncryptService {
     private final ChunkedExecutor chunkedExecutor;
     private final CsvOutputWriter csvOutputWriter;
     private final BlockingQueue<Runnable> jobQueue;
+    private final ThreadPoolExecutor heavyJobExecutor;
+    private final Semaphore activeHeavyJobSlots;
     private final AppProperties appProperties;
     private final MetricsService metricsService;
     private final SlowReasonAnalyzer slowReasonAnalyzer;
@@ -41,12 +45,15 @@ public class EncryptService {
     private final List<Thread> workerThreads = new ArrayList<>();
 
     public EncryptService(DatasetLoader datasetLoader, ChunkedExecutor chunkedExecutor, CsvOutputWriter csvOutputWriter,
-                          BlockingQueue<Runnable> jobQueue, AppProperties appProperties, MetricsService metricsService,
+                          BlockingQueue<Runnable> jobQueue, ThreadPoolExecutor heavyJobExecutor,
+                          Semaphore activeHeavyJobSlots, AppProperties appProperties, MetricsService metricsService,
                           SlowReasonAnalyzer slowReasonAnalyzer) {
         this.datasetLoader = datasetLoader;
         this.chunkedExecutor = chunkedExecutor;
         this.csvOutputWriter = csvOutputWriter;
         this.jobQueue = jobQueue;
+        this.heavyJobExecutor = heavyJobExecutor;
+        this.activeHeavyJobSlots = activeHeavyJobSlots;
         this.appProperties = appProperties;
         this.metricsService = metricsService;
         this.slowReasonAnalyzer = slowReasonAnalyzer;
@@ -54,7 +61,8 @@ public class EncryptService {
 
     @PostConstruct
     public void startDispatcher() {
-        int workers = Math.max(1, Math.min(2, appProperties.getExecutor().getWorkers() / 2));
+        // 调度线程只做控流和投递，一般 1 个就足够。
+        int workers = 1;
         for (int i = 0; i < workers; i++) {
             // 调度线程只负责从队列中取任务并串接后续执行，不承担 chunk 计算。
             Thread worker = new Thread(this::dispatchLoop, "job-dispatcher-" + (i + 1));
@@ -119,8 +127,17 @@ public class EncryptService {
             try {
                 Runnable job = jobQueue.take();
                 metricsService.updateQueueSize(jobQueue.size());
-                // 这里的 run 会继续触发 chunk 并行计算和输出写盘。
-                job.run();
+                // 只有拿到重任务配额后，才允许请求进入完整数据处理阶段。
+                activeHeavyJobSlots.acquire();
+                heavyJobExecutor.execute(() -> {
+                    try {
+                        // 真正消耗 CPU 的是这里的完整请求处理流程。
+                        job.run();
+                    } finally {
+                        activeHeavyJobSlots.release();
+                        metricsService.updateQueueSize(jobQueue.size());
+                    }
+                });
             } catch (InterruptedException interruptedException) {
                 Thread.currentThread().interrupt();
                 return;

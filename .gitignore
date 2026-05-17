@@ -53,8 +53,18 @@ Thumbs.db
 
 ### Generated ###
 output/
+output-*/
 load-test-reports/
+opt*.log
 
 ### Python ###
 __pycache__/
 *.pyc
+
+### Local Data ###
+table_data_50k.csv
+table_data_large.csv
+
+### Local Keys ###
+yes
+yes.pub

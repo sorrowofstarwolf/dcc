@@ -1,5 +1,6 @@
 package com.cmb.dcc;
 
+import com.cmb.dcc.config.AppProperties;
 import com.cmb.dcc.model.EncryptRequest;
 import com.cmb.dcc.model.JobState;
 import com.cmb.dcc.model.JobStatusView;
@@ -31,6 +32,9 @@ class BaselineValidatorIntegrationTest {
     @Autowired
     private BaselineValidator baselineValidator;
 
+    @Autowired
+    private AppProperties appProperties;
+
     @Test
     void shouldMatchBaselineOutput() throws Exception {
         EncryptRequest request = new EncryptRequest();
@@ -39,8 +43,9 @@ class BaselineValidatorIntegrationTest {
         request.setIp("127.0.0.1");
         request.setFieldsToEncrypt(Arrays.asList("phone", "user_code", "email"));
 
-        Path outputFile = Path.of("output", request.getRequestId() + ".csv");
-        Path baselineFile = Path.of("output", request.getRequestId() + ".baseline.csv");
+        Path outputDir = Path.of(appProperties.getOutput().getDirectory());
+        Path outputFile = outputDir.resolve(request.getRequestId() + ".csv");
+        Path baselineFile = outputDir.resolve(request.getRequestId() + ".baseline.csv");
         deleteIfExists(outputFile);
         deleteIfExists(baselineFile);
 

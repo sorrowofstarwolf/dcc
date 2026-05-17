@@ -6,12 +6,12 @@ import com.cmb.dcc.model.FieldKind;
 import com.cmb.dcc.util.MaskUtils;
 import com.univocity.parsers.csv.CsvParser;
 import com.univocity.parsers.csv.CsvParserSettings;
-import javax.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import javax.annotation.PostConstruct;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -83,7 +83,7 @@ public class DatasetLoader {
                     ? Map.of()
                     : indexHeaders(parser.getContext().headers());
             while ((row = parser.parseNext()) != null) {
-                // 每次解析一行后，按字段列写入对应的列数组缓存。
+                // 每次解析一行后，按字段列写入对应的列缓存，后续请求直接走内存。
                 for (DatasetField field : DatasetField.values()) {
                     Integer index = headers.get(field.getFieldName());
                     if (index == null || index >= row.length) {
@@ -98,21 +98,35 @@ public class DatasetLoader {
         int rowCount = raw.get(DatasetField.USER_ID).size();
         EnumMap<DatasetField, String[]> rawColumns = new EnumMap<>(DatasetField.class);
         EnumMap<DatasetField, String[]> maskedColumns = new EnumMap<>(DatasetField.class);
+        EnumMap<DatasetField, byte[][]> maskedBytes = new EnumMap<>(DatasetField.class);
+        EnumMap<DatasetField, byte[][]> sm4RawBytes = new EnumMap<>(DatasetField.class);
 
         for (DatasetField field : DatasetField.values()) {
             String[] values = raw.get(field).toArray(new String[0]);
             rawColumns.put(field, values);
+
             if (field.getKind() == FieldKind.MASK) {
-                // 掩码字段在启动时预计算，避免每个请求重复处理。
+                // 掩码字段启动时同时缓存字符串结果和最终 UTF-8 输出字节，避免请求阶段重复编码。
                 String[] masked = new String[rowCount];
+                byte[][] maskedUtf8 = new byte[rowCount][];
                 for (int i = 0; i < rowCount; i++) {
                     masked[i] = MaskUtils.mask(values[i]);
+                    maskedUtf8[i] = masked[i].getBytes(StandardCharsets.UTF_8);
                 }
                 maskedColumns.put(field, masked);
+                maskedBytes.put(field, maskedUtf8);
+                continue;
             }
+
+            // SM4 字段保留原始 UTF-8 字节，后续加密链路直接使用这些字节输入。
+            byte[][] rawBytes = new byte[rowCount][];
+            for (int i = 0; i < rowCount; i++) {
+                rawBytes[i] = values[i].getBytes(StandardCharsets.UTF_8);
+            }
+            sm4RawBytes.put(field, rawBytes);
         }
 
-        return new DatasetSnapshot(rowCount, rawColumns, maskedColumns);
+        return new DatasetSnapshot(rowCount, rawColumns, maskedColumns, maskedBytes, sm4RawBytes);
     }
 
     private Map<String, Integer> indexHeaders(String[] headers) {
@@ -126,12 +140,17 @@ public class DatasetLoader {
     private DatasetSnapshot emptySnapshot() {
         EnumMap<DatasetField, String[]> rawColumns = new EnumMap<>(DatasetField.class);
         EnumMap<DatasetField, String[]> maskedColumns = new EnumMap<>(DatasetField.class);
+        EnumMap<DatasetField, byte[][]> maskedBytes = new EnumMap<>(DatasetField.class);
+        EnumMap<DatasetField, byte[][]> sm4RawBytes = new EnumMap<>(DatasetField.class);
         for (DatasetField field : DatasetField.values()) {
             rawColumns.put(field, new String[0]);
             if (field.getKind() == FieldKind.MASK) {
                 maskedColumns.put(field, new String[0]);
+                maskedBytes.put(field, new byte[0][]);
+            } else {
+                sm4RawBytes.put(field, new byte[0][]);
             }
         }
-        return new DatasetSnapshot(0, rawColumns, maskedColumns);
+        return new DatasetSnapshot(0, rawColumns, maskedColumns, maskedBytes, sm4RawBytes);
     }
 }

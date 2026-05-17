@@ -13,16 +13,19 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 @Component
 public class ChunkedExecutor {
+    private static final ThreadLocal<ChunkRenderContext> CHUNK_CONTEXT =
+            ThreadLocal.withInitial(ChunkRenderContext::new);
+    private static final byte COMMA = (byte) ',';
+    private static final byte NEWLINE = (byte) '\n';
+
     private final ThreadPoolExecutor chunkExecutor;
     private final AppProperties appProperties;
-    private final MaskProcessor maskProcessor;
     private final Sm4Processor sm4Processor;
 
     public ChunkedExecutor(ThreadPoolExecutor chunkExecutor, AppProperties appProperties,
-                           MaskProcessor maskProcessor, Sm4Processor sm4Processor) {
+                           Sm4Processor sm4Processor) {
         this.chunkExecutor = chunkExecutor;
         this.appProperties = appProperties;
-        this.maskProcessor = maskProcessor;
         this.sm4Processor = sm4Processor;
     }
 
@@ -35,7 +38,7 @@ public class ChunkedExecutor {
         for (int start = 0; start < rowCount; start += chunkSize) {
             int chunkStart = start;
             int chunkEnd = Math.min(rowCount, start + chunkSize);
-            // 一个请求拆成多个 chunk 并行执行，但最终按提交顺序收集结果，保证输出行序一致。
+            // 一个请求拆成多个 chunk 并行执行，但最终按提交顺序收集结果，保证输出行顺序不变。
             futures.add(chunkExecutor.submit(() -> renderChunk(snapshot, fields, sm4Key, chunkStart, chunkEnd)));
         }
 
@@ -48,25 +51,53 @@ public class ChunkedExecutor {
 
     private byte[] renderChunk(DatasetSnapshot snapshot, List<DatasetField> fields, String sm4Key,
                                int startInclusive, int endExclusive) {
-        // 每个 chunk 单独构建结果缓冲，避免整份结果长时间驻留在堆里。
-        StringBuilder builder = new StringBuilder((endExclusive - startInclusive) * Math.max(32, fields.size() * 24));
+        // 这一版仍然按 byte 渲染 chunk，但进一步去掉 SM4 十六进制的中间 byte[]。
+        ChunkRenderContext context = CHUNK_CONTEXT.get();
+        ChunkBytesBuffer buffer = context.prepareBuffer(estimateByteCapacity(fields, endExclusive - startInclusive));
         Sm4Processor.Sm4Session session = sm4Processor.openSession(sm4Key);
 
         for (int rowIndex = startInclusive; rowIndex < endExclusive; rowIndex++) {
             for (int fieldIndex = 0; fieldIndex < fields.size(); fieldIndex++) {
                 DatasetField field = fields.get(fieldIndex);
-                String value = field.getKind() == FieldKind.MASK
-                        ? maskProcessor.process(snapshot, field, rowIndex)
-                        : session.encryptToHex(snapshot.valueAt(field, rowIndex));
-                builder.append(value);
+                if (field.getKind() == FieldKind.MASK) {
+                    buffer.append(snapshot.maskedBytesAt(field, rowIndex));
+                } else {
+                    session.appendEncryptedHex(snapshot.sm4RawBytesAt(field, rowIndex), buffer);
+                }
                 if (fieldIndex < fields.size() - 1) {
-                    builder.append(',');
+                    buffer.append(COMMA);
                 }
             }
-            // 输出文件要求与输入行顺序完全一致，因此每行都按 CSV 规则拼接换行。
-            builder.append('\n');
+            // 输出文件要求与输入行顺序完全一致，因此每行都按 CSV 规则追加换行。
+            buffer.append(NEWLINE);
         }
 
-        return builder.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return buffer.toByteArray();
+    }
+
+    private int estimateByteCapacity(List<DatasetField> fields, int rowCount) {
+        int rowWidth = 0;
+        for (DatasetField field : fields) {
+            // SM4 十六进制输出明显更长，这里按更保守的经验值预估缓冲大小。
+            rowWidth += field.getKind() == FieldKind.MASK ? 8 : 48;
+        }
+        rowWidth += Math.max(1, fields.size());
+        return Math.max(512, rowCount * rowWidth);
+    }
+
+    /**
+     * 线程内复用 chunk 渲染缓冲，避免每个 chunk 都重新分配一块大的 byte 数组。
+     */
+    private static final class ChunkRenderContext {
+        private final ChunkBytesBuffer buffer;
+
+        private ChunkRenderContext() {
+            this.buffer = new ChunkBytesBuffer();
+        }
+
+        private ChunkBytesBuffer prepareBuffer(int expectedBytes) {
+            buffer.reset(expectedBytes);
+            return buffer;
+        }
     }
 }

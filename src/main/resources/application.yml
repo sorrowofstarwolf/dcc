@@ -19,8 +19,9 @@ dcc:
     path: table_data.csv
     required: true
   output:
-    directory: output
+    directory: output-fresh
   executor:
     workers: 4
+    active-heavy-jobs: 3
     queue-capacity: 128
     chunk-size: 5000
