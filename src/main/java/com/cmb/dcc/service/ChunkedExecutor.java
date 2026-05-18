@@ -5,16 +5,17 @@ import com.cmb.dcc.model.DatasetField;
 import com.cmb.dcc.model.FieldKind;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 
 @Component
 public class ChunkedExecutor {
-    private static final ThreadLocal<ChunkRenderContext> CHUNK_CONTEXT =
-            ThreadLocal.withInitial(ChunkRenderContext::new);
     private static final byte COMMA = (byte) ',';
     private static final byte NEWLINE = (byte) '\n';
 
@@ -29,75 +30,138 @@ public class ChunkedExecutor {
         this.sm4Processor = sm4Processor;
     }
 
-    public List<byte[]> process(DatasetSnapshot snapshot, List<DatasetField> fields, String sm4Key)
-            throws ExecutionException, InterruptedException {
+    public ChunkExecutionResult process(DatasetSnapshot snapshot, List<DatasetField> fields, String sm4Key,
+                                        ChunkWriter chunkWriter)
+            throws ExecutionException, InterruptedException, IOException {
         int rowCount = snapshot.getRowCount();
         int chunkSize = appProperties.getExecutor().getChunkSize();
-        List<Future<byte[]>> futures = new ArrayList<>();
+        int totalChunks = Math.max(1, (rowCount + chunkSize - 1) / chunkSize);
+        ExecutorCompletionService<ChunkTaskResult> completionService =
+                new ExecutorCompletionService<>(chunkExecutor);
+        long chunkWallStart = System.nanoTime();
 
+        List<byte[]> orderedChunks = new ArrayList<>(totalChunks);
+        for (int i = 0; i < totalChunks; i++) {
+            orderedChunks.add(null);
+        }
+
+        int chunkIndex = 0;
         for (int start = 0; start < rowCount; start += chunkSize) {
+            int currentChunkIndex = chunkIndex++;
             int chunkStart = start;
             int chunkEnd = Math.min(rowCount, start + chunkSize);
-            // 一个请求拆成多个 chunk 并行执行，但最终按提交顺序收集结果，保证输出行顺序不变。
-            futures.add(chunkExecutor.submit(() -> renderChunk(snapshot, fields, sm4Key, chunkStart, chunkEnd)));
+            long submittedAtNanos = System.nanoTime();
+            Callable<ChunkTaskResult> task = () -> renderChunk(
+                    snapshot,
+                    fields,
+                    sm4Key,
+                    currentChunkIndex,
+                    chunkStart,
+                    chunkEnd,
+                    submittedAtNanos
+            );
+            completionService.submit(task);
         }
 
-        List<byte[]> rendered = new ArrayList<>(futures.size());
-        for (Future<byte[]> future : futures) {
-            rendered.add(future.get());
+        long chunkWaitMs = 0L;
+        long chunkRenderMs = 0L;
+        for (int i = 0; i < totalChunks; i++) {
+            Future<ChunkTaskResult> completed = completionService.take();
+            ChunkTaskResult result = completed.get();
+            chunkWaitMs += result.waitMs();
+            chunkRenderMs += result.renderMs();
+            orderedChunks.set(result.chunkIndex(), result.chunkBytes());
         }
-        return rendered;
+
+        long chunkWriteMs = 0L;
+        for (byte[] chunkBytes : orderedChunks) {
+            long writeStart = System.nanoTime();
+            chunkWriter.write(chunkBytes);
+            chunkWriteMs += Math.max(0L, (System.nanoTime() - writeStart) / 1_000_000L);
+        }
+
+        long chunkWallMs = Math.max(0L, (System.nanoTime() - chunkWallStart) / 1_000_000L);
+        return new ChunkExecutionResult(totalChunks, chunkWaitMs, chunkRenderMs, chunkWallMs, chunkWriteMs);
+    }
+
+    private ChunkTaskResult renderChunk(DatasetSnapshot snapshot, List<DatasetField> fields, String sm4Key,
+                                        int chunkIndex, int startInclusive, int endExclusive,
+                                        long submittedAtNanos) {
+        long startedAtNanos = System.nanoTime();
+        byte[] chunkBytes = renderChunk(snapshot, fields, sm4Key, startInclusive, endExclusive);
+        long finishedAtNanos = System.nanoTime();
+        long waitMs = Math.max(0L, (startedAtNanos - submittedAtNanos) / 1_000_000L);
+        long renderMs = Math.max(0L, (finishedAtNanos - startedAtNanos) / 1_000_000L);
+        return new ChunkTaskResult(chunkIndex, chunkBytes, waitMs, renderMs);
     }
 
     private byte[] renderChunk(DatasetSnapshot snapshot, List<DatasetField> fields, String sm4Key,
                                int startInclusive, int endExclusive) {
-        // 这一版仍然按 byte 渲染 chunk，但进一步去掉 SM4 十六进制的中间 byte[]。
-        ChunkRenderContext context = CHUNK_CONTEXT.get();
-        ChunkBytesBuffer buffer = context.prepareBuffer(estimateByteCapacity(fields, endExclusive - startInclusive));
+        int rowCount = endExclusive - startInclusive;
+        ChunkBytesBuffer buffer = new ChunkBytesBuffer(estimateByteCapacity(fields, rowCount));
         Sm4Processor.Sm4Session session = sm4Processor.openSession(sm4Key);
 
         for (int rowIndex = startInclusive; rowIndex < endExclusive; rowIndex++) {
             for (int fieldIndex = 0; fieldIndex < fields.size(); fieldIndex++) {
                 DatasetField field = fields.get(fieldIndex);
                 if (field.getKind() == FieldKind.MASK) {
+                    // 掩码列直接复用预计算结果，避免重复构造中间字符串。
                     buffer.append(snapshot.maskedBytesAt(field, rowIndex));
                 } else {
+                    // SM4 列保持逐行直写，避免先整列 materialize 再按行二次拷贝。
                     session.appendEncryptedHex(snapshot.sm4RawBytesAt(field, rowIndex), buffer);
                 }
                 if (fieldIndex < fields.size() - 1) {
                     buffer.append(COMMA);
                 }
             }
-            // 输出文件要求与输入行顺序完全一致，因此每行都按 CSV 规则追加换行。
             buffer.append(NEWLINE);
         }
 
         return buffer.toByteArray();
     }
 
-    private int estimateByteCapacity(List<DatasetField> fields, int rowCount) {
+    int estimateByteCapacity(List<DatasetField> fields, int rowCount) {
         int rowWidth = 0;
         for (DatasetField field : fields) {
-            // SM4 十六进制输出明显更长，这里按更保守的经验值预估缓冲大小。
             rowWidth += field.getKind() == FieldKind.MASK ? 8 : 48;
         }
         rowWidth += Math.max(1, fields.size());
         return Math.max(512, rowCount * rowWidth);
     }
 
-    /**
-     * 线程内复用 chunk 渲染缓冲，避免每个 chunk 都重新分配一块大的 byte 数组。
-     */
-    private static final class ChunkRenderContext {
-        private final ChunkBytesBuffer buffer;
+    private static final class ChunkTaskResult {
+        private final int chunkIndex;
+        private final byte[] chunkBytes;
+        private final long waitMs;
+        private final long renderMs;
 
-        private ChunkRenderContext() {
-            this.buffer = new ChunkBytesBuffer();
+        private ChunkTaskResult(int chunkIndex, byte[] chunkBytes, long waitMs, long renderMs) {
+            this.chunkIndex = chunkIndex;
+            this.chunkBytes = chunkBytes;
+            this.waitMs = waitMs;
+            this.renderMs = renderMs;
         }
 
-        private ChunkBytesBuffer prepareBuffer(int expectedBytes) {
-            buffer.reset(expectedBytes);
-            return buffer;
+        private int chunkIndex() {
+            return chunkIndex;
         }
+
+        private byte[] chunkBytes() {
+            return chunkBytes;
+        }
+
+        private long waitMs() {
+            return waitMs;
+        }
+
+        private long renderMs() {
+            return renderMs;
+        }
+    }
+
+    @FunctionalInterface
+    public interface ChunkWriter {
+        void write(byte[] chunkBytes) throws IOException;
     }
 }

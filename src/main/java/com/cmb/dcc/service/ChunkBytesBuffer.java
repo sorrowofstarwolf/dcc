@@ -1,20 +1,15 @@
 package com.cmb.dcc.service;
 
+import java.util.Arrays;
+
 final class ChunkBytesBuffer {
     private static final byte[] HEX = "0123456789ABCDEF".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 
-    private byte[] bytes = new byte[16 * 1024];
+    private byte[] bytes;
     private int length;
 
-    void reset(int minCapacity) {
-        if (bytes.length < minCapacity) {
-            int capacity = bytes.length;
-            while (capacity < minCapacity) {
-                capacity = capacity << 1;
-            }
-            bytes = new byte[capacity];
-        }
-        length = 0;
+    ChunkBytesBuffer(int initialCapacity) {
+        this.bytes = new byte[Math.max(16, initialCapacity)];
     }
 
     void append(byte value) {
@@ -38,9 +33,7 @@ final class ChunkBytesBuffer {
     }
 
     byte[] toByteArray() {
-        byte[] rendered = new byte[length];
-        System.arraycopy(bytes, 0, rendered, 0, length);
-        return rendered;
+        return Arrays.copyOf(bytes, length);
     }
 
     private void ensureCapacity(int minCapacity) {

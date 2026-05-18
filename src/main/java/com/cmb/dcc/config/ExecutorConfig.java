@@ -33,7 +33,7 @@ public class ExecutorConfig {
     @Bean(destroyMethod = "shutdown")
     public ThreadPoolExecutor heavyJobExecutor(AppProperties appProperties) {
         int activeHeavyJobs = Math.max(1, appProperties.getExecutor().getActiveHeavyJobs());
-        // 重任务线程池只负责少量完整请求，数量严格受 activeHeavyJobs 控制。
+        // 重任务线程池只负责少量完整请求，数量严格由 activeHeavyJobs 控制。
         return new ThreadPoolExecutor(
                 activeHeavyJobs,
                 activeHeavyJobs,
@@ -41,6 +41,20 @@ public class ExecutorConfig {
                 TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(),
                 namedFactory("heavy-job-worker-")
+        );
+    }
+
+    @Bean(destroyMethod = "shutdown")
+    public ThreadPoolExecutor writeExecutor(AppProperties appProperties) {
+        int writeWorkers = Math.max(1, appProperties.getExecutor().getWriteWorkers());
+        // 写线程池独立出来，避免文件写入占用重计算线程。
+        return new ThreadPoolExecutor(
+                writeWorkers,
+                writeWorkers,
+                60L,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(),
+                namedFactory("write-worker-")
         );
     }
 

@@ -8,25 +8,36 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.List;
 
 @Component
 public class CsvOutputWriter {
-    public void write(Path target, List<byte[]> chunks) throws IOException {
+    public ChunkOutput open(Path target) throws IOException {
         Files.createDirectories(target.getParent());
-
-        // 当前阶段优先保证压测和性能分析稳定，因此直接写正式文件，避免 Windows 下 tmp 重命名失败干扰结果。
-        try (OutputStream outputStream = new BufferedOutputStream(Files.newOutputStream(
+        // 当前优先保证结果文件稳定写出，避免 Windows 下 rename 抖动影响验证。
+        OutputStream outputStream = new BufferedOutputStream(Files.newOutputStream(
                 target,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING,
                 StandardOpenOption.WRITE
-        ))) {
-            for (byte[] chunk : chunks) {
-                // 按 chunk 顺序写入正式文件，保证输出结果与输入行顺序一致。
-                outputStream.write(chunk);
-            }
+        ));
+        return new ChunkOutput(outputStream);
+    }
+
+    public static final class ChunkOutput implements AutoCloseable {
+        private final OutputStream outputStream;
+
+        private ChunkOutput(OutputStream outputStream) {
+            this.outputStream = outputStream;
+        }
+
+        public void write(byte[] chunkBytes) throws IOException {
+            outputStream.write(chunkBytes);
+        }
+
+        @Override
+        public void close() throws IOException {
             outputStream.flush();
+            outputStream.close();
         }
     }
 }

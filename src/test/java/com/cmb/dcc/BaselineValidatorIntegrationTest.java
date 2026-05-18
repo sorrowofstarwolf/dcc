@@ -20,9 +20,9 @@ import java.util.Arrays;
 
 /**
  * baseline 集成测试：
- * 1. 先走当前优化版服务链路生成输出文件。
+ * 1. 先走当前服务链路生成输出文件。
  * 2. 再用单线程 baseline 生成标准结果。
- * 3. 最后逐行比较两个文件，确保当前实现没有做偏。
+ * 3. 最后按有序逐行比较，确保输出顺序与输入一致。
  */
 @SpringBootTest
 class BaselineValidatorIntegrationTest {
@@ -60,6 +60,7 @@ class BaselineValidatorIntegrationTest {
                 "baseline 校验失败: line=" + report.getMismatchLine()
                         + ", expected=" + report.getExpectedLine()
                         + ", actual=" + report.getActualLine()
+                        + ", message=" + report.getMessage()
         );
     }
 

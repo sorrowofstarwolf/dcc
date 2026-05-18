@@ -21,8 +21,8 @@ public class BaselineValidationReport {
         this.message = message;
     }
 
-    public static BaselineValidationReport matched(long lineCount) {
-        return new BaselineValidationReport(true, lineCount, -1L, "", "", "MATCHED");
+    public static BaselineValidationReport matched(long lineCount, String message) {
+        return new BaselineValidationReport(true, lineCount, -1L, "", "", message);
     }
 
     public static BaselineValidationReport mismatched(long lineCount, long mismatchLine,

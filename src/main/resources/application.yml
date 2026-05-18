@@ -23,5 +23,7 @@ dcc:
   executor:
     workers: 4
     active-heavy-jobs: 3
+    write-workers: 2
     queue-capacity: 128
     chunk-size: 5000
+    write-queue-capacity: 8

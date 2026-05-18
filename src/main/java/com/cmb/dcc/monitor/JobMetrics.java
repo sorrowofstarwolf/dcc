@@ -9,6 +9,11 @@ public class JobMetrics {
     private volatile JobState state;
     private volatile long queueWaitMs;
     private volatile long computeMs;
+    private volatile long fieldResolveMs;
+    private volatile long chunkWaitMs;
+    private volatile long chunkRenderMs;
+    private volatile long chunkWallMs;
+    private volatile int chunkCount;
     private volatile long writeMs;
     private volatile long totalMs;
     private volatile String outputFile = "";
@@ -42,7 +47,21 @@ public class JobMetrics {
     }
 
     public JobStatusView toView() {
-        return new JobStatusView(requestId, state, outputFile, queueWaitMs, computeMs, writeMs, totalMs, message);
+        return new JobStatusView(
+                requestId,
+                state,
+                outputFile,
+                queueWaitMs,
+                computeMs,
+                fieldResolveMs,
+                chunkWaitMs,
+                chunkRenderMs,
+                chunkWallMs,
+                chunkCount,
+                writeMs,
+                totalMs,
+                message
+        );
     }
 
     public String getRequestId() {
@@ -67,6 +86,46 @@ public class JobMetrics {
 
     public void setComputeMs(long computeMs) {
         this.computeMs = computeMs;
+    }
+
+    public long getFieldResolveMs() {
+        return fieldResolveMs;
+    }
+
+    public void setFieldResolveMs(long fieldResolveMs) {
+        this.fieldResolveMs = fieldResolveMs;
+    }
+
+    public long getChunkWaitMs() {
+        return chunkWaitMs;
+    }
+
+    public void setChunkWaitMs(long chunkWaitMs) {
+        this.chunkWaitMs = chunkWaitMs;
+    }
+
+    public long getChunkRenderMs() {
+        return chunkRenderMs;
+    }
+
+    public void setChunkRenderMs(long chunkRenderMs) {
+        this.chunkRenderMs = chunkRenderMs;
+    }
+
+    public long getChunkWallMs() {
+        return chunkWallMs;
+    }
+
+    public void setChunkWallMs(long chunkWallMs) {
+        this.chunkWallMs = chunkWallMs;
+    }
+
+    public int getChunkCount() {
+        return chunkCount;
+    }
+
+    public void setChunkCount(int chunkCount) {
+        this.chunkCount = chunkCount;
     }
 
     public long getWriteMs() {

@@ -4,7 +4,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "dcc")
 public class AppProperties {
-    // 数据集、输出目录和执行器参数统一收敛到这里，便于比赛时调参。
+    // 统一收敛数据集、输出目录和执行参数，方便比赛环境调参与切换样例数据。
     private final Dataset dataset = new Dataset();
     private final Output output = new Output();
     private final Executor executor = new Executor();
@@ -45,7 +45,7 @@ public class AppProperties {
     }
 
     public static class Output {
-        // 输出目录，默认写到项目下的 output 目录。
+        // 结果文件输出目录。
         private String directory = "output";
 
         public String getDirectory() {
@@ -60,12 +60,16 @@ public class AppProperties {
     public static class Executor {
         // chunk 计算线程数，默认跟随 CPU 核数。
         private int workers = Math.max(2, Runtime.getRuntime().availableProcessors());
-        // 同时允许进入完整 30 万行处理流程的重任务数。
+        // 同时允许进入完整重计算阶段的请求数。
         private int activeHeavyJobs = 2;
-        // 请求排队容量，避免 100 个重任务同时压垮机器。
+        // 独立写线程池大小，用于把写盘从重计算线程里解耦出来。
+        private int writeWorkers = 2;
+        // 请求排队容量，避免重任务无限堆积。
         private int queueCapacity = 128;
-        // 单次 chunk 处理的行数，后续可通过压测继续调优。
+        // 单个 chunk 处理的行数。
         private int chunkSize = 5000;
+        // 单个请求的写队列容量，用于限制计算和写盘之间的缓冲堆积。
+        private int writeQueueCapacity = 8;
 
         public int getWorkers() {
             return workers;
@@ -75,16 +79,24 @@ public class AppProperties {
             this.workers = workers;
         }
 
-        public int getQueueCapacity() {
-            return queueCapacity;
-        }
-
         public int getActiveHeavyJobs() {
             return activeHeavyJobs;
         }
 
         public void setActiveHeavyJobs(int activeHeavyJobs) {
             this.activeHeavyJobs = activeHeavyJobs;
+        }
+
+        public int getWriteWorkers() {
+            return writeWorkers;
+        }
+
+        public void setWriteWorkers(int writeWorkers) {
+            this.writeWorkers = writeWorkers;
+        }
+
+        public int getQueueCapacity() {
+            return queueCapacity;
         }
 
         public void setQueueCapacity(int queueCapacity) {
@@ -97,6 +109,14 @@ public class AppProperties {
 
         public void setChunkSize(int chunkSize) {
             this.chunkSize = chunkSize;
+        }
+
+        public int getWriteQueueCapacity() {
+            return writeQueueCapacity;
+        }
+
+        public void setWriteQueueCapacity(int writeQueueCapacity) {
+            this.writeQueueCapacity = writeQueueCapacity;
         }
     }
 }

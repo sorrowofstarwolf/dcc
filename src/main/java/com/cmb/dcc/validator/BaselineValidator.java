@@ -20,9 +20,7 @@ import java.util.stream.Collectors;
 
 /**
  * 单线程 baseline 校验器。
- * 作用：
- * 1. 用最直接、最容易验证的方式生成标准结果文件。
- * 2. 与优化版输出逐行比较，防止后续性能优化引入结果偏差。
+ * 竞赛当前要求输出行顺序必须与输入一致，因此默认采用有序逐行比较。
  */
 @Component
 public class BaselineValidator {
@@ -44,7 +42,7 @@ public class BaselineValidator {
 
         Files.createDirectories(targetFile.getParent());
         try (BufferedWriter writer = Files.newBufferedWriter(targetFile, StandardCharsets.UTF_8)) {
-            // baseline 版本故意使用最直白的单线程逐行处理逻辑，便于排查问题。
+            // baseline 版本故意使用最直接的单线程逐行处理逻辑，方便和正式输出逐行对齐比较。
             Sm4Processor.Sm4Session session = sm4Processor.openSession(request.getSm4Key());
             for (int rowIndex = 0; rowIndex < snapshot.getRowCount(); rowIndex++) {
                 for (int fieldIndex = 0; fieldIndex < fields.size(); fieldIndex++) {
@@ -71,7 +69,7 @@ public class BaselineValidator {
                 String expectedLine = expectedReader.readLine();
                 String actualLine = actualReader.readLine();
                 if (expectedLine == null && actualLine == null) {
-                    return BaselineValidationReport.matched(lineNumber);
+                    return BaselineValidationReport.matched(lineNumber, "MATCHED_ORDERED");
                 }
 
                 lineNumber++;
@@ -91,7 +89,7 @@ public class BaselineValidator {
                             lineNumber,
                             expectedLine,
                             actualLine,
-                            "第一个不一致的行已定位"
+                            "第一处不一致的行已定位"
                     );
                 }
             }
