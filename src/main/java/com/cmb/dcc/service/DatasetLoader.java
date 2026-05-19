@@ -100,6 +100,7 @@ public class DatasetLoader {
         EnumMap<DatasetField, String[]> maskedColumns = new EnumMap<>(DatasetField.class);
         EnumMap<DatasetField, byte[][]> maskedBytes = new EnumMap<>(DatasetField.class);
         EnumMap<DatasetField, byte[][]> sm4RawBytes = new EnumMap<>(DatasetField.class);
+        EnumMap<DatasetField, Sm4PreparedColumn> sm4PreparedInputs = new EnumMap<>(DatasetField.class);
 
         for (DatasetField field : DatasetField.values()) {
             String[] values = raw.get(field).toArray(new String[0]);
@@ -120,13 +121,16 @@ public class DatasetLoader {
 
             // SM4 字段保留原始 UTF-8 字节，后续加密链路直接使用这些字节输入。
             byte[][] rawBytes = new byte[rowCount][];
+            byte[][] preparedInputs = new byte[rowCount][];
             for (int i = 0; i < rowCount; i++) {
                 rawBytes[i] = values[i].getBytes(StandardCharsets.UTF_8);
+                preparedInputs[i] = Sm4Processor.prepareCbcInput(rawBytes[i]);
             }
             sm4RawBytes.put(field, rawBytes);
+            sm4PreparedInputs.put(field, new Sm4PreparedColumn(preparedInputs));
         }
 
-        return new DatasetSnapshot(rowCount, rawColumns, maskedColumns, maskedBytes, sm4RawBytes);
+        return new DatasetSnapshot(rowCount, rawColumns, maskedColumns, maskedBytes, sm4RawBytes, sm4PreparedInputs);
     }
 
     private Map<String, Integer> indexHeaders(String[] headers) {
@@ -142,6 +146,7 @@ public class DatasetLoader {
         EnumMap<DatasetField, String[]> maskedColumns = new EnumMap<>(DatasetField.class);
         EnumMap<DatasetField, byte[][]> maskedBytes = new EnumMap<>(DatasetField.class);
         EnumMap<DatasetField, byte[][]> sm4RawBytes = new EnumMap<>(DatasetField.class);
+        EnumMap<DatasetField, Sm4PreparedColumn> sm4PreparedInputs = new EnumMap<>(DatasetField.class);
         for (DatasetField field : DatasetField.values()) {
             rawColumns.put(field, new String[0]);
             if (field.getKind() == FieldKind.MASK) {
@@ -149,8 +154,9 @@ public class DatasetLoader {
                 maskedBytes.put(field, new byte[0][]);
             } else {
                 sm4RawBytes.put(field, new byte[0][]);
+                sm4PreparedInputs.put(field, new Sm4PreparedColumn(new byte[0][]));
             }
         }
-        return new DatasetSnapshot(0, rawColumns, maskedColumns, maskedBytes, sm4RawBytes);
+        return new DatasetSnapshot(0, rawColumns, maskedColumns, maskedBytes, sm4RawBytes, sm4PreparedInputs);
     }
 }

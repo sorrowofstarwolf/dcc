@@ -13,16 +13,19 @@ public class DatasetSnapshot {
     private final EnumMap<DatasetField, String[]> maskedColumns;
     private final EnumMap<DatasetField, byte[][]> maskedBytes;
     private final EnumMap<DatasetField, byte[][]> sm4RawBytes;
+    private final EnumMap<DatasetField, Sm4PreparedColumn> sm4PreparedInputs;
 
     public DatasetSnapshot(int rowCount, EnumMap<DatasetField, String[]> rawColumns,
                            EnumMap<DatasetField, String[]> maskedColumns,
                            EnumMap<DatasetField, byte[][]> maskedBytes,
-                           EnumMap<DatasetField, byte[][]> sm4RawBytes) {
+                           EnumMap<DatasetField, byte[][]> sm4RawBytes,
+                           EnumMap<DatasetField, Sm4PreparedColumn> sm4PreparedInputs) {
         this.rowCount = rowCount;
         this.rawColumns = rawColumns;
         this.maskedColumns = maskedColumns;
         this.maskedBytes = maskedBytes;
         this.sm4RawBytes = sm4RawBytes;
+        this.sm4PreparedInputs = sm4PreparedInputs;
     }
 
     public int getRowCount() {
@@ -51,6 +54,13 @@ public class DatasetSnapshot {
         return sm4RawBytes.get(field)[rowIndex];
     }
 
+    public Sm4PreparedColumn sm4PreparedColumn(DatasetField field) {
+        if (field.getKind() != FieldKind.SM4) {
+            throw new IllegalArgumentException("Field is not an SM4 field: " + field.getFieldName());
+        }
+        return sm4PreparedInputs.get(field);
+    }
+
     public Map<DatasetField, String[]> getRawColumns() {
         return rawColumns;
     }
@@ -61,5 +71,9 @@ public class DatasetSnapshot {
 
     public Map<DatasetField, byte[][]> getSm4RawBytes() {
         return sm4RawBytes;
+    }
+
+    public Map<DatasetField, Sm4PreparedColumn> getSm4PreparedInputs() {
+        return sm4PreparedInputs;
     }
 }

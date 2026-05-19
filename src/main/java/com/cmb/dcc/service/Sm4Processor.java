@@ -12,6 +12,19 @@ import java.util.Arrays;
 public class Sm4Processor {
     private static final byte[] FIXED_IV = "1234567890123456".getBytes(StandardCharsets.UTF_8);
 
+    public static byte[] prepareCbcInput(byte[] plainBytes) {
+        int blocks = (plainBytes.length / 16) + 1;
+        int paddedLength = blocks * 16;
+        byte[] prepared = new byte[paddedLength];
+        System.arraycopy(plainBytes, 0, prepared, 0, plainBytes.length);
+        byte paddingValue = (byte) (paddedLength - plainBytes.length);
+        Arrays.fill(prepared, plainBytes.length, paddedLength, paddingValue);
+        for (int i = 0; i < 16; i++) {
+            prepared[i] ^= FIXED_IV[i];
+        }
+        return prepared;
+    }
+
     public Sm4Session openSession(String key) {
         byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
         if (keyBytes.length != 16) {
@@ -51,6 +64,33 @@ public class Sm4Processor {
         public void appendEncryptedHex(byte[] plainBytes, ChunkBytesBuffer buffer) {
             int encryptedLength = encrypt(plainBytes);
             buffer.appendHex(encryptedBuffer, encryptedLength);
+        }
+
+        public void appendPreparedEncryptedHex(byte[] preparedCbcInput, ChunkBytesBuffer buffer) {
+            int encryptedLength = encryptPrepared(preparedCbcInput, 0, preparedCbcInput.length);
+            buffer.appendHex(encryptedBuffer, encryptedLength);
+        }
+
+        public void appendPreparedEncryptedHex(byte[] preparedCbcInput, int inputOffset, int inputLength,
+                                               ChunkBytesBuffer buffer) {
+            int encryptedLength = encryptPrepared(preparedCbcInput, inputOffset, inputLength);
+            buffer.appendHex(encryptedBuffer, encryptedLength);
+        }
+
+        private int encryptPrepared(byte[] preparedCbcInput, int inputOffset, int inputLength) {
+            int encryptedLength = inputLength;
+            ensureWorkBufferCapacity(encryptedLength);
+            engine.processBlock(preparedCbcInput, inputOffset, encryptedBuffer, 0);
+
+            for (int offset = 16; offset < encryptedLength; offset += 16) {
+                int previousOffset = offset - 16;
+                for (int i = 0; i < 16; i++) {
+                    paddedBuffer[offset + i] =
+                            (byte) (preparedCbcInput[inputOffset + offset + i] ^ encryptedBuffer[previousOffset + i]);
+                }
+                engine.processBlock(paddedBuffer, offset, encryptedBuffer, offset);
+            }
+            return encryptedLength;
         }
 
         private int encrypt(byte[] plainBytes) {

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import subprocess
 import threading
 import time
 import urllib.request
@@ -492,6 +493,7 @@ def write_reports(
 def write_experiment_params(
     report_dir: str,
     base_url: str,
+    code_branch: str,
     sm4_key: str,
     timeout_seconds: int,
     rounds: int,
@@ -507,6 +509,7 @@ def write_experiment_params(
         handle.write("# 实验参数记录\n\n")
         handle.write(f"- 生成时间：`{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`\n")
         handle.write(f"- 服务地址：`{base_url}`\n")
+        handle.write(f"- code.branch: `{code_branch}`\n")
         handle.write(f"- 并发计划：`{','.join(str(item) for item in concurrency_plan)}`\n")
         handle.write(f"- 轮数：`{rounds}`\n")
         handle.write(f"- 超时时间：`{timeout_seconds}s`\n")
@@ -662,6 +665,23 @@ def run_round(
     return results, collected_samples
 
 
+def detect_git_branch() -> str:
+    """读取当前代码分支名，失败时保持参数记录可生成。"""
+    try:
+        completed = subprocess.run(
+            ["git", "branch", "--show-current"],
+            cwd=Path(__file__).resolve().parents[1],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        branch = completed.stdout.strip()
+        return branch if branch else "unknown"
+    except Exception:
+        return "unknown"
+
+
 def main() -> int:
     """脚本主入口。"""
     args = parse_args()
@@ -681,6 +701,7 @@ def main() -> int:
     params_file = write_experiment_params(
         args.report_dir,
         base_url,
+        detect_git_branch(),
         args.sm4_key,
         args.timeout_seconds,
         args.rounds,
