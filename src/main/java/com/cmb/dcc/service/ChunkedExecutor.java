@@ -65,19 +65,26 @@ public class ChunkedExecutor {
 
         long chunkWaitMs = 0L;
         long chunkRenderMs = 0L;
+        long chunkWriteMs = 0L;
+        int nextChunkToWrite = 0;
         for (int i = 0; i < totalChunks; i++) {
             Future<ChunkTaskResult> completed = completionService.take();
             ChunkTaskResult result = completed.get();
             chunkWaitMs += result.waitMs();
             chunkRenderMs += result.renderMs();
             orderedChunks.set(result.chunkIndex(), result.chunkBytes());
-        }
 
-        long chunkWriteMs = 0L;
-        for (byte[] chunkBytes : orderedChunks) {
-            long writeStart = System.nanoTime();
-            chunkWriter.write(chunkBytes);
-            chunkWriteMs += Math.max(0L, (System.nanoTime() - writeStart) / 1_000_000L);
+            while (nextChunkToWrite < totalChunks) {
+                byte[] chunkBytes = orderedChunks.get(nextChunkToWrite);
+                if (chunkBytes == null) {
+                    break;
+                }
+                orderedChunks.set(nextChunkToWrite, null);
+                long writeStart = System.nanoTime();
+                chunkWriter.write(chunkBytes);
+                chunkWriteMs += Math.max(0L, (System.nanoTime() - writeStart) / 1_000_000L);
+                nextChunkToWrite++;
+            }
         }
 
         long chunkWallMs = Math.max(0L, (System.nanoTime() - chunkWallStart) / 1_000_000L);

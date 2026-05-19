@@ -32,11 +32,18 @@ from typing import List
 
 
 FIELD_SETS = [
-    ["phone", "user_code"],
-    ["email", "serial_no", "name"],
-    ["business_key", "device_id"],
-    ["phone", "user_code", "email"],
-    ["secret_code", "trans_id", "id_card"],
+    # 5 个字段，其中 3 个为 SM4 字段。
+    ["user_id", "serial_no", "user_code", "phone", "name"],
+    # 5 个字段，其中 4 个为 SM4 字段。
+    ["business_key", "device_id", "trans_id", "secret_code", "email"],
+    # 6 个字段，其中 3 个为 SM4 字段。
+    ["user_id", "business_key", "device_id", "phone", "name", "email"],
+    # 6 个字段，其中 4 个为 SM4 字段。
+    ["serial_no", "user_code", "trans_id", "secret_code", "id_card", "phone"],
+    # 7 个字段，其中 3 个为 SM4 字段。
+    ["user_id", "business_key", "secret_code", "id_card", "phone", "name", "email"],
+    # 7 个字段，其中 4 个为 SM4 字段。
+    ["serial_no", "user_code", "device_id", "trans_id", "id_card", "name", "email"],
 ]
 
 
@@ -482,6 +489,49 @@ def write_reports(
     return csv_file, runtime_csv, markdown_file
 
 
+def write_experiment_params(
+    report_dir: str,
+    base_url: str,
+    sm4_key: str,
+    timeout_seconds: int,
+    rounds: int,
+    concurrency_plan: List[int],
+    sample_interval_ms: int,
+    server_config: dict,
+) -> Path:
+    """在报告目录中写入当前实验参数，避免后续只看报告时忘记配置。"""
+    report_root = Path(report_dir)
+    report_root.mkdir(parents=True, exist_ok=True)
+    params_file = report_root / "experiment-params.md"
+    with params_file.open("w", encoding="utf-8") as handle:
+        handle.write("# 实验参数记录\n\n")
+        handle.write(f"- 生成时间：`{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`\n")
+        handle.write(f"- 服务地址：`{base_url}`\n")
+        handle.write(f"- 并发计划：`{','.join(str(item) for item in concurrency_plan)}`\n")
+        handle.write(f"- 轮数：`{rounds}`\n")
+        handle.write(f"- 超时时间：`{timeout_seconds}s`\n")
+        handle.write(f"- 采样间隔：`{sample_interval_ms}ms`\n")
+        handle.write(f"- SM4 Key：`{sm4_key}`\n")
+        handle.write("\n## 服务端配置\n\n")
+        if server_config:
+            handle.write(f"- dataset.path: `{server_config.get('datasetPath', '')}`\n")
+            handle.write(f"- output.directory: `{server_config.get('outputDirectory', '')}`\n")
+            handle.write(f"- dataset.rows: `{server_config.get('datasetRows', '')}`\n")
+            handle.write(f"- workers: `{server_config.get('configuredWorkers', '')}`\n")
+            handle.write(f"- active-heavy-jobs: `{server_config.get('configuredActiveHeavyJobs', '')}`\n")
+            handle.write(f"- write-workers: `{server_config.get('configuredWriteWorkers', '')}`\n")
+            handle.write(f"- queue-capacity: `{server_config.get('configuredQueueCapacity', '')}`\n")
+            handle.write(f"- chunk-size: `{server_config.get('configuredChunkSize', '')}`\n")
+            handle.write(f"- write-queue-capacity: `{server_config.get('configuredWriteQueueCapacity', '')}`\n")
+            handle.write("\n## 运行时线程池快照\n\n")
+            handle.write(f"- heavyJobExecutorPoolSize: `{server_config.get('heavyJobExecutorPoolSize', '')}`\n")
+            handle.write(f"- chunkExecutorPoolSize: `{server_config.get('chunkExecutorPoolSize', '')}`\n")
+            handle.write(f"- writeExecutorPoolSize: `{server_config.get('writeExecutorPoolSize', '')}`\n")
+        else:
+            handle.write("- 未获取到 `/debug/queue` 配置快照。\n")
+    return params_file
+
+
 def write_summary_csv(summaries: List[RunSummary], csv_file: Path) -> None:
     """输出多轮压测的汇总 CSV。"""
     csv_file.parent.mkdir(parents=True, exist_ok=True)
@@ -624,6 +674,20 @@ def main() -> int:
 
     base_url = args.base_url.rstrip("/")
     concurrency_plan = parse_concurrency_plan(args)
+    try:
+        server_config = http_json("GET", f"{base_url}/debug/queue")
+    except Exception:
+        server_config = {}
+    params_file = write_experiment_params(
+        args.report_dir,
+        base_url,
+        args.sm4_key,
+        args.timeout_seconds,
+        args.rounds,
+        concurrency_plan,
+        args.sample_interval_ms,
+        server_config,
+    )
     summaries: List[RunSummary] = []
     all_succeeded = True
 
@@ -689,6 +753,7 @@ def main() -> int:
             print(f"CSV 明细 : {csv_file}")
             print(f"运行态   : {runtime_csv}")
             print(f"Markdown : {markdown_file}")
+            print(f"参数记录 : {params_file}")
             all_succeeded = all_succeeded and all(item.state == "SUCCEEDED" for item in results)
 
     if len(summaries) > 1:

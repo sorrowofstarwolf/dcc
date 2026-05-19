@@ -10,9 +10,6 @@ import java.util.Arrays;
 
 @Component
 public class Sm4Processor {
-    /**
-     * 竞赛固定 IV，按 UTF-8 16 字节参与 CBC 首块异或。
-     */
     private static final byte[] FIXED_IV = "1234567890123456".getBytes(StandardCharsets.UTF_8);
 
     public Sm4Session openSession(String key) {
@@ -57,8 +54,14 @@ public class Sm4Processor {
         }
 
         private int encrypt(byte[] plainBytes) {
+            if (plainBytes.length < 16) {
+                return encryptOnePaddedBlock(plainBytes);
+            }
+            if (plainBytes.length < 32) {
+                return encryptTwoPaddedBlocks(plainBytes);
+            }
+
             int blocks = (plainBytes.length / 16) + 1;
-            // 样例基线对应的是 CBC + PKCS5/PKCS7Padding，长度恰好是块大小时也要补一整块。
             int paddedLength = blocks * 16;
             ensureWorkBufferCapacity(paddedLength);
             System.arraycopy(plainBytes, 0, paddedBuffer, 0, plainBytes.length);
@@ -67,10 +70,44 @@ public class Sm4Processor {
 
             for (int offset = 0; offset < paddedLength; offset += 16) {
                 xorWithPreviousCipherBlock(offset);
-                // SM4-CBC 逐块加密，前一块密文直接复用当前缓冲参与下一块链式异或。
                 engine.processBlock(paddedBuffer, offset, encryptedBuffer, offset);
             }
             return paddedLength;
+        }
+
+        private int encryptOnePaddedBlock(byte[] plainBytes) {
+            ensureWorkBufferCapacity(16);
+            int paddingValue = 16 - plainBytes.length;
+            int i = 0;
+            for (; i < plainBytes.length; i++) {
+                paddedBuffer[i] = (byte) (plainBytes[i] ^ ivBytes[i]);
+            }
+            for (; i < 16; i++) {
+                paddedBuffer[i] = (byte) (paddingValue ^ ivBytes[i]);
+            }
+            engine.processBlock(paddedBuffer, 0, encryptedBuffer, 0);
+            return 16;
+        }
+
+        private int encryptTwoPaddedBlocks(byte[] plainBytes) {
+            ensureWorkBufferCapacity(32);
+            for (int i = 0; i < 16; i++) {
+                paddedBuffer[i] = (byte) (plainBytes[i] ^ ivBytes[i]);
+            }
+            engine.processBlock(paddedBuffer, 0, encryptedBuffer, 0);
+
+            int secondBlockPlainLength = plainBytes.length - 16;
+            int paddingValue = 16 - secondBlockPlainLength;
+            int secondOffset = 16;
+            int i = 0;
+            for (; i < secondBlockPlainLength; i++) {
+                paddedBuffer[secondOffset + i] = (byte) (plainBytes[secondOffset + i] ^ encryptedBuffer[i]);
+            }
+            for (; i < 16; i++) {
+                paddedBuffer[secondOffset + i] = (byte) (paddingValue ^ encryptedBuffer[i]);
+            }
+            engine.processBlock(paddedBuffer, secondOffset, encryptedBuffer, secondOffset);
+            return 32;
         }
 
         private void xorWithPreviousCipherBlock(int offset) {

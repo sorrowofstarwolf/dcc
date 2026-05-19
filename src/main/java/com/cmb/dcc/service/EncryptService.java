@@ -131,6 +131,14 @@ public class EncryptService {
         info.put("queueSize", jobQueue.size());
         info.put("activeJobs", jobs.values().stream().filter(JobMetrics::isRunning).count());
         info.put("datasetRows", datasetLoader.getSnapshot().getRowCount());
+        info.put("datasetPath", appProperties.getDataset().getPath());
+        info.put("outputDirectory", appProperties.getOutput().getDirectory());
+        info.put("configuredWorkers", appProperties.getExecutor().getWorkers());
+        info.put("configuredActiveHeavyJobs", appProperties.getExecutor().getActiveHeavyJobs());
+        info.put("configuredWriteWorkers", appProperties.getExecutor().getWriteWorkers());
+        info.put("configuredQueueCapacity", appProperties.getExecutor().getQueueCapacity());
+        info.put("configuredChunkSize", appProperties.getExecutor().getChunkSize());
+        info.put("configuredWriteQueueCapacity", appProperties.getExecutor().getWriteQueueCapacity());
         info.put("heavyJobSlotsAvailable", activeHeavyJobSlots.availablePermits());
         info.put("heavyJobSlotWaiters", activeHeavyJobSlots.getQueueLength());
         info.put("heavyJobExecutorActive", heavyJobExecutor.getActiveCount());
